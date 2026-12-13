@@ -1,103 +1,114 @@
-# I/O Time [![Documentation](https://img.shields.io/docsrs/io-time)](https://docs.rs/io-time/latest/io_time) [![Matrix](https://img.shields.io/matrix/pimalaya:matrix.org?color=success&label=chat)](https://matrix.to/#/#pimalaya:matrix.org)
+# io-time [![Matrix](https://img.shields.io/badge/chat-%23pimalaya-blue?style=flat&logo=matrix&logoColor=white)](https://matrix.to/#/#pimalaya:matrix.org) [![Mastodon](https://img.shields.io/badge/news-%40pimalaya-blue?style=flat&logo=mastodon&logoColor=white)](https://fosstodon.org/@pimalaya) [![Sponsor](https://img.shields.io/badge/sponsor-pink?style=flat&logo=github-sponsors&logoColor=white)](https://pimalaya.org/sponsor/)
 
-I/O-free time library written in Rust, based on [io-socket](https://github.com/pimalaya/io-socket).
+I/O-free time requests for Rust
 
-This library allows you to manage timers using an I/O-agnostic approach, based on 3 concepts:
+The time requests of [io-free](https://github.com/pimalaya/io-free) coroutines: the host's monotonic clock and a sleep the host may interrupt. A protocol written on them needs no clock of its own and stays `no_std` and runtime-agnostic; a host performs them (io-time-std for std), or a layer answers them as a coroutine (a frozen clock in a test).
 
-### Coroutine
+```rust
+use std::time::Duration;
 
-A coroutine is an *I/O-free*, *resumable* and *composable* state machine that **emits I/O requests**. A coroutine is considered *terminated* when it does not emit I/O requests anymore.
+use io_free::{app, io::Io, run::Run};
+use io_time::{TimeAsk, TimeInterrupted, TimeIo};
 
-*See available coroutines at [./src/coroutines](https://github.com/pimalaya/io-time/tree/master/src/coroutines).*
+/// The protocol: no clock, no runtime, only requests.
+async fn nap<V: TimeIo>(io: Io<V>, length: Duration) -> Result<Duration, TimeInterrupted> {
+    let start = io.now().await;
+    io.sleep(length).await?;
+    Ok(io.now().await - start)
+}
 
-### Runtime
+/// The time module: a canned clock here, `Instant` and `thread::sleep`
+/// (io-time-std) or a tokio timer elsewhere.
+mod canned {
+    use std::time::Duration;
 
-A runtime contains all the I/O logic, and is responsible for **processing I/O requests** emitted by coroutines.
+    use io_free::{
+        app::{self, Serve},
+        buffer::HostBuffers,
+        pump::Answer,
+        vocab::Yields,
+    };
+    use io_time::{Time, TimeNow, TimeSleep, TimeSlot, TimeYield};
 
-*See available runtimes at [./src/runtimes](https://github.com/pimalaya/io-time/tree/master/src/runtimes).*
+    pub struct Canned(Duration);
 
-### Loop
+    impl app::Module<'_> for Canned {
+        type Vocab = Time;
+        type View = ();
 
-The loop is the glue between coroutines and runtimes. It makes the coroutine progress while allowing the runtime to process I/O.
+        fn new((): ()) -> Self {
+            Self(Duration::from_secs(1_000))
+        }
+    }
+
+    impl<V: Yields<TimeNow> + Yields<TimeSleep>> Serve<Time, V> for Canned {
+        fn serve<B: HostBuffers>(&mut self, ask: TimeYield, answer: Answer<'_, V, B>) {
+            match ask {
+                TimeYield::Now(()) => {
+                    answer.reply(<V as Yields<TimeNow>>::reply(self.0));
+                }
+                TimeYield::Sleep(length) => {
+                    println!("> sleep {length:?}");
+                    self.0 += length;
+                    answer.reply(<V as Yields<TimeSleep>>::reply(Ok(())));
+                }
+            }
+        }
+    }
+
+    pub type Module<'a> = Canned;
+    pub type Slot = TimeSlot;
+}
+
+app! {
+    time: canned;
+}
+
+fn main() {
+    let mut app = App::new(&());
+    let slept = app.run(|io| nap(io, Duration::from_millis(250)));
+    println!("< slept {:?}", slept.unwrap());
+}
+```
+
+## Table of contents
+
+- [Features](#features)
+- [Usage](#usage)
+- [Examples](#examples)
+- [AI policy](https://github.com/pimalaya/.github/blob/master/AI_POLICY.md)
+- [License](#license)
+- [Social](#social)
+- [Contributing](./CONTRIBUTING.md)
+- [Sponsoring](#sponsoring)
 
 ## Features
 
-- `timer` — enables the [`TimerRequestSend`] and [`TimerRequestHandle`] coroutines; adds `io-socket` and `serde_json` dependencies
-- `std` — enables the standard blocking runtime ([`runtimes::std`])
+- **Monotonic clock**: `TimeNow` answers a duration since an origin of the host's, so only differences mean something.
+- **Interruptible sleep**: `TimeSleep` fails with `TimeInterrupted` when the host wants the coroutine to stop.
+- **One module**: both requests form the `Time` group, served by one module of an application's catalogue.
+- **Layers**: both requests forward one level down, their replies going up as is.
 
-[`TimeNow`], [`TimeSleep`], and [`TimeSleepUntil`] are always available as the core of the crate.
+## Usage
 
-Default: `timer` + `std`.
-
-[`TimeNow`]: https://docs.rs/io-time/latest/io_time/coroutines/now/struct.TimeNow.html
-[`TimeSleep`]: https://docs.rs/io-time/latest/io_time/coroutines/sleep/struct.TimeSleep.html
-[`TimeSleepUntil`]: https://docs.rs/io-time/latest/io_time/coroutines/sleep_until/struct.TimeSleepUntil.html
-[`TimerRequestSend`]: https://docs.rs/io-time/latest/io_time/coroutines/client/struct.TimerRequestSend.html
-[`TimerRequestHandle`]: https://docs.rs/io-time/latest/io_time/coroutines/server/struct.TimerRequestHandle.html
-[`runtimes::std`]: https://docs.rs/io-time/latest/io_time/runtimes/std/index.html
+See documentation at [docs.rs](https://docs.rs/io-time/latest/io_time).
 
 ## Examples
 
-### Standard blocking client using TCP
+See complete examples at [./examples](./examples).
 
-```rust,ignore
-use std::net::TcpStream;
+## License
 
-use io_socket::runtimes::std::handle as socket_handle;
-use io_time::coroutines::client::{TimerRequestSend, TimerRequestSendResult};
+This project is licensed under either of:
 
-let mut stream = TcpStream::connect("localhost:1234").unwrap();
+- [MIT license](LICENSE-MIT)
+- [Apache License, Version 2.0](LICENSE-APACHE)
 
-let mut arg = None;
-let mut client = TimerRequestSend::start();
+## Social
 
-loop {
-    match client.resume(arg.take()) {
-        TimerRequestSendResult::Ok { .. } => break,
-        TimerRequestSendResult::Io { input } => arg = Some(socket_handle(&mut stream, input).unwrap()),
-        TimerRequestSendResult::Err { err } => panic!("{err}"),
-    }
-}
-```
-
-### Standard blocking server using Unix sockets
-
-```rust,ignore
-use std::os::unix::net::UnixListener;
-
-use io_socket::runtimes::std::handle as socket_handle;
-use io_time::{
-    coroutines::server::{TimerRequestHandle, TimerRequestHandleArg, TimerRequestHandleResult},
-    runtimes::std::handle as time_handle,
-    timer::{Timer, TimerConfig},
-};
-
-let mut timer = Timer::new(TimerConfig { /* … */ });
-let listener = UnixListener::bind("/tmp/timer.sock").unwrap();
-let (mut stream, _) = listener.accept().unwrap();
-
-let mut server = TimerRequestHandle::new();
-let mut arg: Option<TimerRequestHandleArg> = None;
-
-loop {
-    match server.resume(&mut timer, arg.take()) {
-        TimerRequestHandleResult::Ok { events } => { /* handle events */ break }
-        TimerRequestHandleResult::Io { input } => {
-            arg = Some(TimerRequestHandleArg::Socket(socket_handle(&mut stream, input).unwrap()))
-        }
-        TimerRequestHandleResult::TimeIo { input } => {
-            arg = Some(TimerRequestHandleArg::Time(time_handle(input).unwrap()))
-        }
-        TimerRequestHandleResult::Err { err } => panic!("{err}"),
-    }
-}
-```
-
-### More examples
-
-See projects built on top of this library:
-
-- [comodoro](https://github.com/pimalaya/comodoro): CLI to manage timers
+- Chat on [Matrix](https://matrix.to/#/#pimalaya:matrix.org)
+- News on [Mastodon](https://fosstodon.org/@pimalaya) or [RSS](https://fosstodon.org/@pimalaya.rss)
+- Mail at [pimalaya.org@posteo.net](mailto:pimalaya.org@posteo.net)
 
 ## Sponsoring
 

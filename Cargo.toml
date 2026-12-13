@@ -1,13 +1,13 @@
 [package]
 name = "io-time"
-description = "I/O-free time library"
-version = "0.0.2"
-authors = ["soywod <clement.douin@posteo.net>"]
+description = "I/O-free time requests for Rust"
+version = "0.1.0"
+authors = ["Clément DOUIN (soywod) <pimalaya.org@posteo.net>"]
 rust-version = "1.87"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-categories = ["api-bindings", "date-and-time", "no-std"]
-keywords = ["io-free", "coroutine", "time", "timer"]
+categories = ["asynchronous", "date-and-time", "no-std"]
+keywords = ["pimalaya", "io-free", "time", "sans-io", "no-std"]
 homepage = "https://pimalaya.org"
 documentation = "https://docs.rs/io-time/latest/io_time"
 repository = "https://github.com/pimalaya/io-time"
@@ -16,20 +16,8 @@ repository = "https://github.com/pimalaya/io-time"
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
-[features]
-default = []
-std = []
-timer = ["dep:io-socket", "dep:serde_json"]
-
-[dev-dependencies]
-io-socket = { version = "0.0.1", default-features = false }
-
 [dependencies]
-io-socket = { version = "0.0.1", default-features = false, optional = true }
-log = { version = "0.4", default-features = false }
-serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
-serde_json = { version = "1", default-features = false, features = ["alloc"], optional = true }
-thiserror = { version = "2", default-features = false }
+io-free = { version = "0.1", default-features = false }
 
 [patch.crates-io]
-io-socket.git = "https://github.com/pimalaya/io-socket"
+io-free = { git = "https://github.com/pimalaya/io-free", branch = "master" }
