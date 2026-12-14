@@ -204,3 +204,43 @@ impl<V: Vocab> TimeAsk for Io<V> {
         Yielding::new(duration, |reply| reply)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use io_free::{
+        slot::Route,
+        vocab,
+        vocab::{Request, Yields},
+    };
+
+    use crate::{Time, TimeNow, TimeSleep, TimeSlot};
+
+    /// A request of this test alone, beside the embedded group.
+    enum Mark {}
+
+    impl Request for Mark {
+        type Params = &'static str;
+        type Output<'a> = ();
+    }
+
+    vocab! {
+        App, AppYield, AppOutput {
+            Time(group time_group),
+            Mark(Mark),
+        }
+    }
+
+    /// Every time request routes to the one time slot.
+    #[test]
+    fn every_request_routes_to_the_time_slot() {
+        fn slot<Q: Route<Slot = TimeSlot>>() {}
+
+        slot::<TimeNow>();
+        slot::<TimeSleep>();
+
+        fn group<V: Yields<TimeNow> + Yields<TimeSleep>>() {}
+
+        group::<Time>();
+        group::<App>();
+    }
+}

@@ -18,7 +18,7 @@ use io_free::{
     io::Io,
     pump::{Pump, PumpState},
     vocab,
-    vocab::{Fallible, Request, Yields},
+    vocab::{Fallible, Request},
 };
 use io_time::*;
 
@@ -32,14 +32,14 @@ impl Request for Mark {
 
 vocab! {
     App, AppYield, AppOutput {
-        Time(group io_time::time_group),
+        Time(group time_group),
         Mark(Mark),
     }
 }
 
 vocab! {
     Clock, ClockYield, ClockOutput {
-        Time(group io_time::time_group),
+        Time(group time_group),
     }
 }
 
@@ -245,18 +245,4 @@ fn each_request_forwards_through_a_layer() {
     assert_eq!(output, Ok(Duration::from_secs(1)));
     assert_eq!(seen.nows, 2);
     assert_eq!(seen.sleeps, [Duration::from_secs(1)]);
-}
-
-/// Every time request routes to the one time slot.
-#[test]
-fn every_request_routes_to_the_time_slot() {
-    fn slot<Q: io_free::slot::Route<Slot = TimeSlot>>() {}
-
-    slot::<TimeNow>();
-    slot::<TimeSleep>();
-
-    fn group<V: Yields<TimeNow> + Yields<TimeSleep>>() {}
-
-    group::<Time>();
-    group::<App>();
 }
