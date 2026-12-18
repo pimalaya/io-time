@@ -1,9 +1,10 @@
 //! # Time requests
 //!
-//! The clock and the sleep: each reaches the host with what it asks and
-//! its reply the coroutine, an interrupted sleep stops the coroutine with
-//! its error, the group embeds in a vocabulary of this test, and both
-//! requests forward through a layer.
+//! The clocks and the sleep: each reaches the host with what it asks and
+//! its reply the coroutine, the wall clock is read when asked, an
+//! interrupted sleep stops the coroutine with its error, the group embeds
+//! in a vocabulary of this test, and every request forwards through a
+//! layer.
 
 use std::{
     error::Error,
@@ -18,7 +19,7 @@ use io_free::{
     io::Io,
     pump::{Pump, PumpState},
     vocab,
-    vocab::{Fallible, Request},
+    vocab::{Fallible, Request, Yields},
 };
 use io_time::*;
 
@@ -47,8 +48,13 @@ vocab! {
 #[derive(Debug, Default, Eq, PartialEq)]
 struct Seen {
     nows: usize,
+    walls: usize,
     sleeps: Vec<Duration>,
 }
+
+/// The wall clock of the scripted host when its monotonic clock reads
+/// zero: 2026-12-18 at midnight UTC.
+const EPOCH_OFFSET: Duration = Duration::from_secs(1_797_552_000);
 
 /// Times a nap through a vocabulary bound by the capability only.
 async fn nap<V: TimeIo>(io: Io<V>, length: Duration) -> Result<Duration, TimeInterrupted> {
@@ -69,6 +75,10 @@ fn serve(
         TimeYield::Now(()) => {
             seen.nows += 1;
             TimeOutput::Now(*clock)
+        }
+        TimeYield::Wall(()) => {
+            seen.walls += 1;
+            TimeOutput::Wall(EPOCH_OFFSET + *clock)
         }
         TimeYield::Sleep(length) if length > max => {
             seen.sleeps.push(length);
@@ -113,6 +123,29 @@ fn each_request_reaches_the_host_and_its_reply_the_coroutine() {
     assert_eq!(output, Ok(Duration::from_millis(250)));
     assert_eq!(seen.nows, 2);
     assert_eq!(seen.sleeps, [Duration::from_millis(250)]);
+}
+
+/// Reads the wall clock before and after a nap: a wall clock given as a
+/// parameter would read the same twice.
+async fn stamps<V: TimeIo + Yields<TimeWall>>(
+    io: Io<V>,
+    length: Duration,
+) -> Result<(Duration, Duration), TimeInterrupted> {
+    let before = io.wall().await;
+    io.sleep(length).await?;
+    Ok((before, io.wall().await))
+}
+
+#[test]
+fn the_wall_clock_is_read_when_asked() {
+    let coroutine = stamps(Io::<Clock>::new(), Duration::from_secs(30));
+    let (output, seen) = host(coroutine, Duration::MAX);
+
+    let before = EPOCH_OFFSET + Duration::from_secs(100);
+    let after = before + Duration::from_secs(30);
+    assert_eq!(output, Ok((before, after)));
+    assert_eq!(seen.walls, 2);
+    assert_eq!(seen.nows, 0);
 }
 
 #[test]
@@ -232,6 +265,10 @@ async fn relay<F: Future>(inner: Pin<&mut F>) -> F::Output {
                 request: ClockYield::Time(TimeYield::Sleep(ask)),
                 answer,
             } => TimeSleep::forward(Io::<Clock>::new(), ask, answer).await,
+            PumpState::Yielded {
+                request: ClockYield::Time(TimeYield::Wall(ask)),
+                answer,
+            } => TimeWall::forward(Io::<Clock>::new(), ask, answer).await,
             PumpState::Complete(output) => break output,
         }
     }
@@ -239,10 +276,18 @@ async fn relay<F: Future>(inner: Pin<&mut F>) -> F::Output {
 
 #[test]
 fn each_request_forwards_through_a_layer() {
-    let inner = pin!(nap(Io::<Clock>::new(), Duration::from_secs(1)));
-    let (output, seen) = host(relay(inner), Duration::MAX);
+    let inner = async {
+        let io = Io::<Clock>::new();
+        let napped = nap(io, Duration::from_secs(1)).await;
+        (napped, io.wall().await)
+    };
 
-    assert_eq!(output, Ok(Duration::from_secs(1)));
+    let inner = pin!(inner);
+    let ((napped, wall), seen) = host(relay(inner), Duration::MAX);
+
+    assert_eq!(napped, Ok(Duration::from_secs(1)));
+    assert_eq!(wall, EPOCH_OFFSET + Duration::from_secs(101));
     assert_eq!(seen.nows, 2);
+    assert_eq!(seen.walls, 1);
     assert_eq!(seen.sleeps, [Duration::from_secs(1)]);
 }

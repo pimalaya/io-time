@@ -4,23 +4,27 @@
 //! # io-time
 //!
 //! The time requests of [io-free] coroutines: the host's monotonic clock
-//! ([`TimeNow`]) and a sleep the host may interrupt ([`TimeSleep`]), so a
-//! coroutine needs no clock of its own and stays `no_std`, with no
-//! `Instant` nor timer. The requests only: a host performs them
-//! (io-time-std, say), a layer may answer them as a coroutine (a frozen
-//! clock in a test).
+//! ([`TimeNow`]), its wall clock ([`TimeWall`]) and a sleep the host may
+//! interrupt ([`TimeSleep`]), so a coroutine needs no clock of its own and
+//! stays `no_std`, with no `Instant`, `SystemTime` nor timer. The requests
+//! only: a host performs them (io-time-std, say), a layer may answer them
+//! as a coroutine (a frozen clock in a test).
 //!
-//! Both requests belong to the [`Time`] group and to the slot [`TimeSlot`],
+//! The requests belong to the [`Time`] group and to the slot [`TimeSlot`],
 //! so one module serves the clock. A coroutine asks them through
 //! [`TimeAsk`] on its [`Io`] token, bound by the requests it needs
 //! ([`TimeIo`], or [`Yields`]).
 //!
-//! ## The clock
+//! ## The clocks
 //!
 //! [`TimeNow`] answers a duration since an origin of the host's own: only
-//! differences between two answers of one host mean something. A wall
-//! clock, when a protocol needs one, is given to the coroutine as a
-//! parameter.
+//! differences between two answers of one host mean something.
+//!
+//! [`TimeWall`] answers the wall-clock time since the Unix epoch, read
+//! when the request is answered: a coroutine asks it where it uses the
+//! value, so the value never grows stale while the coroutine runs. A wall
+//! clock may jump, so a duration is measured with [`TimeNow`]. A host whose
+//! clock reads before the epoch answers [`Duration::ZERO`].
 //!
 //! ## Hosts
 //!
@@ -32,7 +36,7 @@
 //!
 //! ## Layers
 //!
-//! Both requests pass one level down ([`Forward`]), their replies going up
+//! Every request passes one level down ([`Forward`]), its reply going up
 //! as is: a layer answering the clock itself forwards the sleep, or the
 //! other way round.
 //!
@@ -82,6 +86,17 @@ impl Request for TimeNow {
     type Output<'a> = Duration;
 }
 
+/// Reads the host's wall clock: the time since the Unix epoch, when the
+/// request is answered.
+///
+/// A clock reading before the epoch answers [`Duration::ZERO`].
+pub enum TimeWall {}
+
+impl Request for TimeWall {
+    type Params = ();
+    type Output<'a> = Duration;
+}
+
 /// Sleeps for a duration, which the host may interrupt.
 pub enum TimeSleep {}
 
@@ -99,7 +114,8 @@ impl Fallible for TimeSleep {
     }
 }
 
-/// Every time request: what a host with a clock answers.
+/// The monotonic clock and the sleep, what a coroutine timing itself asks;
+/// one reading the wall clock also bounds by `Yields<TimeWall>`.
 pub trait TimeIo: Yields<TimeNow> + Yields<TimeSleep> {}
 
 impl<V> TimeIo for V where V: Yields<TimeNow> + Yields<TimeSleep> {}
@@ -108,10 +124,11 @@ vocab! {
     Time, TimeYield, TimeOutput {
         Now(TimeNow),
         Sleep(TimeSleep),
+        Wall(TimeWall),
     }
 }
 
-/// The [`Time`] group of requests, for a vocabulary entry: the clock and
+/// The [`Time`] group of requests, for a vocabulary entry: the clocks and
 /// the sleep.
 ///
 /// Embedded by an entry written `Time(group io_time::time_group)`.
@@ -123,6 +140,7 @@ macro_rules! time_group {
         $io::vocab!(@embed $crate::Time, [
             $crate::TimeNow,
             $crate::TimeSleep,
+            $crate::TimeWall,
         ], $($args)*);
     };
 }
@@ -138,7 +156,7 @@ macro_rules! time_route {
     };
 }
 
-time_route!(TimeNow, TimeSleep);
+time_route!(TimeNow, TimeSleep, TimeWall);
 
 /// Time replies own their data: they go up as is.
 macro_rules! forward_owned {
@@ -162,13 +180,13 @@ macro_rules! forward_owned {
     };
 }
 
-forward_owned!(TimeNow, TimeSleep);
+forward_owned!(TimeNow, TimeSleep, TimeWall);
 
 /// The time requests, asked through the [`Io`] token.
 ///
 /// Implemented for every `Io`: bring it in scope (`use io_time::TimeAsk`)
-/// and ask `io.now()` or `io.sleep(...)`; each holds when the vocabulary
-/// yields its request.
+/// and ask `io.now()`, `io.wall()` or `io.sleep(...)`; each holds when the
+/// vocabulary yields its request.
 pub trait TimeAsk: Copy {
     /// The vocabulary the token asks over.
     type Vocab: Vocab;
@@ -177,6 +195,11 @@ pub trait TimeAsk: Copy {
     fn now(self) -> Yielding<Self::Vocab, TimeNow, AsIs<Duration>>
     where
         Self::Vocab: Yields<TimeNow>;
+
+    /// Reads the host's wall clock: the time since the Unix epoch.
+    fn wall(self) -> Yielding<Self::Vocab, TimeWall, AsIs<Duration>>
+    where
+        Self::Vocab: Yields<TimeWall>;
 
     /// Sleeps for `duration`, unless the host interrupts it.
     fn sleep(
@@ -197,6 +220,13 @@ impl<V: Vocab> TimeAsk for Io<V> {
         Yielding::new((), |now| now)
     }
 
+    fn wall(self) -> Yielding<V, TimeWall, AsIs<Duration>>
+    where
+        V: Yields<TimeWall>,
+    {
+        Yielding::new((), |wall| wall)
+    }
+
     fn sleep(self, duration: Duration) -> Yielding<V, TimeSleep, AsIs<Result<(), TimeInterrupted>>>
     where
         V: Yields<TimeSleep>,
@@ -213,7 +243,7 @@ mod tests {
         vocab::{Request, Yields},
     };
 
-    use crate::{Time, TimeNow, TimeSleep, TimeSlot};
+    use crate::{Time, TimeIo, TimeNow, TimeSleep, TimeSlot, TimeWall};
 
     /// A request of this test alone, beside the embedded group.
     enum Mark {}
@@ -237,10 +267,16 @@ mod tests {
 
         slot::<TimeNow>();
         slot::<TimeSleep>();
+        slot::<TimeWall>();
 
-        fn group<V: Yields<TimeNow> + Yields<TimeSleep>>() {}
+        fn group<V: Yields<TimeNow> + Yields<TimeSleep> + Yields<TimeWall>>() {}
 
         group::<Time>();
         group::<App>();
+
+        fn capability<V: TimeIo>() {}
+
+        capability::<Time>();
+        capability::<App>();
     }
 }

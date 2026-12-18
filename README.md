@@ -2,7 +2,7 @@
 
 I/O-free time requests for Rust
 
-The time requests of [io-free](https://github.com/pimalaya/io-free) coroutines: the host's monotonic clock and a sleep the host may interrupt. A protocol written on them needs no clock of its own and stays `no_std` and runtime-agnostic; a host performs them (io-time-std for std), or a layer answers them as a coroutine (a frozen clock in a test).
+The time requests of [io-free](https://github.com/pimalaya/io-free) coroutines: the host's monotonic clock, its wall clock and a sleep the host may interrupt. A protocol written on them needs no clock of its own and stays `no_std` and runtime-agnostic; a host performs them (io-time-std for std), or a layer answers them as a coroutine (a frozen clock in a test).
 
 ```rust
 use std::time::Duration;
@@ -28,7 +28,7 @@ mod canned {
         pump::Answer,
         vocab::Yields,
     };
-    use io_time::{Time, TimeNow, TimeSleep, TimeSlot, TimeYield};
+    use io_time::{Time, TimeNow, TimeSleep, TimeSlot, TimeWall, TimeYield};
 
     pub struct Canned(Duration);
 
@@ -41,11 +41,15 @@ mod canned {
         }
     }
 
-    impl<V: Yields<TimeNow> + Yields<TimeSleep>> Serve<Time, V> for Canned {
+    impl<V: Yields<TimeNow> + Yields<TimeSleep> + Yields<TimeWall>> Serve<Time, V> for Canned {
         fn serve<B: HostBuffers>(&mut self, ask: TimeYield, answer: Answer<'_, V, B>) {
             match ask {
                 TimeYield::Now(()) => {
                     answer.reply(<V as Yields<TimeNow>>::reply(self.0));
+                }
+                TimeYield::Wall(()) => {
+                    let wall = Duration::from_secs(1_797_552_000) + self.0;
+                    answer.reply(<V as Yields<TimeWall>>::reply(wall));
                 }
                 TimeYield::Sleep(length) => {
                     println!("> sleep {length:?}");
@@ -85,9 +89,10 @@ fn main() {
 ## Features
 
 - **Monotonic clock**: `TimeNow` answers a duration since an origin of the host's, so only differences mean something.
+- **Wall clock**: `TimeWall` answers the time since the Unix epoch, read when the coroutine asks it.
 - **Interruptible sleep**: `TimeSleep` fails with `TimeInterrupted` when the host wants the coroutine to stop.
-- **One module**: both requests form the `Time` group, served by one module of an application's catalogue.
-- **Layers**: both requests forward one level down, their replies going up as is.
+- **One module**: the requests form the `Time` group, served by one module of an application's catalogue.
+- **Layers**: every request forwards one level down, its reply going up as is.
 
 ## Usage
 

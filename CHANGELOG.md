@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   This 0.1.0 replaces the crate's former io-socket era model (timer, client and server coroutines, runtimes) entirely.
 
+- Added the wall clock request `TimeWall`, answering the time since the Unix epoch when asked (`Duration::ZERO` for a clock before the epoch), asked with `TimeAsk::wall`. It belongs to the `Time` group, so a host serving the group answers it too; `TimeIo` keeps the monotonic clock and the sleep, a coroutine reading the wall clock bounding by `Yields<TimeWall>`.
+
 ## [0.0.1] - 2026-02-11
 
 ### Added

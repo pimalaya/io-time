@@ -27,7 +27,7 @@ mod canned {
         pump::Answer,
         vocab::Yields,
     };
-    use io_time::{Time, TimeNow, TimeSleep, TimeSlot, TimeYield};
+    use io_time::{Time, TimeNow, TimeSleep, TimeSlot, TimeWall, TimeYield};
 
     pub struct Canned(Duration);
 
@@ -40,11 +40,15 @@ mod canned {
         }
     }
 
-    impl<V: Yields<TimeNow> + Yields<TimeSleep>> Serve<Time, V> for Canned {
+    impl<V: Yields<TimeNow> + Yields<TimeSleep> + Yields<TimeWall>> Serve<Time, V> for Canned {
         fn serve<B: HostBuffers>(&mut self, ask: TimeYield, answer: Answer<'_, V, B>) {
             match ask {
                 TimeYield::Now(()) => {
                     answer.reply(<V as Yields<TimeNow>>::reply(self.0));
+                }
+                TimeYield::Wall(()) => {
+                    let wall = Duration::from_secs(1_797_552_000) + self.0;
+                    answer.reply(<V as Yields<TimeWall>>::reply(wall));
                 }
                 TimeYield::Sleep(length) => {
                     println!("> sleep {length:?}");
