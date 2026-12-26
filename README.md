@@ -2,7 +2,7 @@
 
 I/O-free time requests for Rust
 
-The time requests of [io-free](https://github.com/pimalaya/io-free) coroutines: the host's monotonic clock, its wall clock and a sleep the host may interrupt. A protocol written on them needs no clock of its own and stays `no_std` and runtime-agnostic; a host performs them (io-time-std for std), or a layer answers them as a coroutine (a frozen clock in a test).
+The time requests of [io-free](https://github.com/io-free/io-free) coroutines: the host's monotonic clock, its wall clock and a sleep the host may interrupt. A protocol written on them needs no clock of its own and stays `no_std` and runtime-agnostic; a host performs them (io-time-std for std), or a layer answers them as a coroutine (a frozen clock in a test).
 
 ```rust
 use std::time::Duration;

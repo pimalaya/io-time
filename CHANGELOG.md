@@ -24,4 +24,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Init timer, client and server coroutines
 
 [0.0.1]: https://github.com/pimalaya/io-timer/compare/root..0.0.1
-[unreleased]: https://github.com/pimalaya/io-time/compare/0.0.1..HEAD
+[unreleased]: https://github.com/io-free/io-time/compare/0.0.1..HEAD

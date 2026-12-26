@@ -8,4 +8,4 @@
 
 ## Reporting a Vulnerability
 
-https://github.com/pimalaya/io-time/issues
+https://github.com/io-free/io-time/issues
